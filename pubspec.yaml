@@ -1,0 +1,20 @@
+name: shop_compass
+description: AlkoKompas - kompas do najbliższego sklepu i gastro.
+publish_to: 'none'
+version: 1.0.0+1
+
+environment:
+  sdk: '>=3.4.0 <4.0.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+  http: ^1.2.2
+  geolocator: ^13.0.2
+  flutter_compass: ^0.8.1
+
+flutter:
+  uses-material-design: true
+  assets:
+    - graphics/cybair_white.png
+    - graphics/CompassLogo.jpeg
