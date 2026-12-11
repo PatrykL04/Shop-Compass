@@ -605,7 +605,7 @@ class _CompassScreenState extends State<CompassScreen> {
   int _currentIndex = 0;
   bool _isLoadingGps = true;
   bool _isLoadingPlaces = false;
-  String? _errorKey; // 'gps_disabled', 'gps_denied', 'server', 'fetch'
+  String? _errorKey;
   String? _errorDetail;
 
   AppMode _mode = AppMode.alko;
@@ -681,7 +681,6 @@ class _CompassScreenState extends State<CompassScreen> {
         _isLoadingGps = false;
       });
 
-      // Nasłuchuj zmian pozycji w trakcie chodzenia
       _positionSub?.cancel();
       _positionSub = Geolocator.getPositionStream(
         locationSettings: const LocationSettings(
@@ -768,39 +767,41 @@ class _CompassScreenState extends State<CompassScreen> {
       _errorDetail = null;
     });
 
-    final query = '''
-      [out:json][timeout:15];
-      (
-        node["shop"="alcohol"](around:1500,$_userLat,$_userLon);
-        node["shop"="convenience"](around:1500,$_userLat,$_userLon);
-        node["amenity"="fast_food"](around:1500,$_userLat,$_userLon);
-      );
-      out body;
-    ''';
+    final query =
+        '[out:json][timeout:15];(node["shop"="alcohol"](around:1500,$_userLat,$_userLon);node["shop"="convenience"](around:1500,$_userLat,$_userLon);node["amenity"="fast_food"](around:1500,$_userLat,$_userLon););out body;';
 
-    // Główny serwer + zapasowy mirror na wypadek przeciążenia
     final endpoints = [
       'https://overpass-api.de/api/interpreter',
-      'https://overpass.kumi.systems/api/interpreter',
+      'https://overpass.private.coffee/api/interpreter',
     ];
 
     String? lastError;
 
     for (final endpoint in endpoints) {
       try {
+        final url = Uri.parse(
+          '$endpoint?data=${Uri.encodeComponent(query)}',
+        );
+
         final response = await http
-            .post(
-              Uri.parse(endpoint),
+            .get(
+              url,
               headers: {
                 'User-Agent': 'AlkoKompas/1.0 (Android)',
-                'Content-Type': 'application/x-www-form-urlencoded',
+                'Accept': 'application/json',
               },
-              body: {'data': query},
             )
             .timeout(const Duration(seconds: 20));
 
         if (response.statusCode == 200) {
-          final decoded = jsonDecode(utf8.decode(response.bodyBytes));
+          final bodyText = utf8.decode(response.bodyBytes).trimLeft();
+
+          if (bodyText.startsWith('<')) {
+            lastError = 'Serwer zwrócił XML zamiast JSON';
+            continue;
+          }
+
+          final decoded = jsonDecode(bodyText);
           if (decoded is! Map<String, dynamic>) {
             lastError = 'Nieprawidłowy format odpowiedzi';
             continue;
@@ -808,7 +809,6 @@ class _CompassScreenState extends State<CompassScreen> {
 
           final rawElements = decoded['elements'];
           if (rawElements is! List) {
-            // Serwer zwrócił np. komunikat "remark" o przeciążeniu – próbujemy mirror
             lastError = decoded['remark']?.toString() ?? 'Brak pola elements';
             continue;
           }
@@ -849,7 +849,7 @@ class _CompassScreenState extends State<CompassScreen> {
             _currentIndex = 0;
             _isLoadingPlaces = false;
           });
-          return; // Sukces – wychodzimy z pętli
+          return;
         } else {
           lastError = 'HTTP ${response.statusCode}';
         }
@@ -858,7 +858,6 @@ class _CompassScreenState extends State<CompassScreen> {
       }
     }
 
-    // Jeśli oba serwery zawiodły
     setState(() {
       _errorKey = 'fetch';
       _errorDetail = lastError ?? 'Nieznany błąd';
