@@ -769,7 +769,7 @@ class _CompassScreenState extends State<CompassScreen> {
     });
 
     final query = '''
-      [out:json];
+      [out:json][timeout:15];
       (
         node["shop"="alcohol"](around:1500,$_userLat,$_userLon);
         node["shop"="convenience"](around:1500,$_userLat,$_userLon);
@@ -778,64 +778,92 @@ class _CompassScreenState extends State<CompassScreen> {
       out body;
     ''';
 
-    final url = Uri.parse(
-      'https://overpass-api.de/api/interpreter?data=${Uri.encodeComponent(query)}',
-    );
+    // Główny serwer + zapasowy mirror na wypadek przeciążenia
+    final endpoints = [
+      'https://overpass-api.de/api/interpreter',
+      'https://overpass.kumi.systems/api/interpreter',
+    ];
 
-    try {
-      final response = await http.get(url);
+    String? lastError;
 
-      if (response.statusCode == 200) {
-        final data = jsonDecode(utf8.decode(response.bodyBytes));
-        final List elements = data['elements'];
+    for (final endpoint in endpoints) {
+      try {
+        final response = await http
+            .post(
+              Uri.parse(endpoint),
+              headers: {
+                'User-Agent': 'AlkoKompas/1.0 (Android)',
+                'Content-Type': 'application/x-www-form-urlencoded',
+              },
+              body: {'data': query},
+            )
+            .timeout(const Duration(seconds: 20));
 
-        final List<Place> loadedPlaces = [];
+        if (response.statusCode == 200) {
+          final decoded = jsonDecode(utf8.decode(response.bodyBytes));
+          if (decoded is! Map<String, dynamic>) {
+            lastError = 'Nieprawidłowy format odpowiedzi';
+            continue;
+          }
 
-        for (final el in elements) {
-          final double lat = (el['lat'] as num).toDouble();
-          final double lon = (el['lon'] as num).toDouble();
-          final tags = el['tags'] ?? {};
-          final String? name = tags['name'];
-          final String? hours = tags['opening_hours'];
+          final rawElements = decoded['elements'];
+          if (rawElements is! List) {
+            // Serwer zwrócił np. komunikat "remark" o przeciążeniu – próbujemy mirror
+            lastError = decoded['remark']?.toString() ?? 'Brak pola elements';
+            continue;
+          }
 
-          final bool isGastro = tags['amenity'] == 'fast_food';
-          final AppMode category = isGastro ? AppMode.gastro : AppMode.alko;
-          final String subType = isGastro
-              ? _detectGastroSubType(
-                  (tags['cuisine'] ?? '').toString(),
-                  name ?? '',
-                )
-              : (tags['shop'] ?? 'convenience').toString();
+          final List<Place> loadedPlaces = [];
 
-          loadedPlaces.add(Place(
-            name: name,
-            category: category,
-            subType: subType,
-            openingHours: hours,
-            lat: lat,
-            lon: lon,
-          ));
+          for (final el in rawElements) {
+            if (el is! Map) continue;
+            final latNum = el['lat'] as num?;
+            final lonNum = el['lon'] as num?;
+            if (latNum == null || lonNum == null) continue;
+
+            final tags = (el['tags'] as Map?) ?? {};
+            final String? name = tags['name']?.toString();
+            final String? hours = tags['opening_hours']?.toString();
+
+            final bool isGastro = tags['amenity'] == 'fast_food';
+            final AppMode category = isGastro ? AppMode.gastro : AppMode.alko;
+            final String subType = isGastro
+                ? _detectGastroSubType(
+                    (tags['cuisine'] ?? '').toString(),
+                    name ?? '',
+                  )
+                : (tags['shop'] ?? 'convenience').toString();
+
+            loadedPlaces.add(Place(
+              name: name,
+              category: category,
+              subType: subType,
+              openingHours: hours,
+              lat: latNum.toDouble(),
+              lon: lonNum.toDouble(),
+            ));
+          }
+
+          setState(() {
+            _allPlaces = loadedPlaces;
+            _currentIndex = 0;
+            _isLoadingPlaces = false;
+          });
+          return; // Sukces – wychodzimy z pętli
+        } else {
+          lastError = 'HTTP ${response.statusCode}';
         }
-
-        setState(() {
-          _allPlaces = loadedPlaces;
-          _currentIndex = 0;
-          _isLoadingPlaces = false;
-        });
-      } else {
-        setState(() {
-          _errorKey = 'server';
-          _errorDetail = '${response.statusCode}';
-          _isLoadingPlaces = false;
-        });
+      } catch (e) {
+        lastError = '$e';
       }
-    } catch (e) {
-      setState(() {
-        _errorKey = 'fetch';
-        _errorDetail = '$e';
-        _isLoadingPlaces = false;
-      });
     }
+
+    // Jeśli oba serwery zawiodły
+    setState(() {
+      _errorKey = 'fetch';
+      _errorDetail = lastError ?? 'Nieznany błąd';
+      _isLoadingPlaces = false;
+    });
   }
 
   String _subTypeLabel(String subType) {
