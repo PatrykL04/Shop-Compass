@@ -771,7 +771,7 @@ class _CompassScreenState extends State<CompassScreen> {
     final lon = _userLon!.toStringAsFixed(5);
 
     final query =
-        '[out:json][timeout:10];(node["shop"~"^(alcohol|convenience)\$"](around:700,$lat,$lon);node["amenity"="fast_food"](around:700,$lat,$lon););out body;';
+        '[out:json][timeout:25];(node["shop"="alcohol"](around:700,$lat,$lon);node["shop"="convenience"](around:700,$lat,$lon);node["amenity"="fast_food"](around:700,$lat,$lon););out;';
 
     final url = Uri.parse('https://overpass-api.de/api/interpreter');
     String? lastError;
@@ -791,7 +791,7 @@ class _CompassScreenState extends State<CompassScreen> {
               },
               body: {'data': query},
             )
-            .timeout(const Duration(seconds: 15));
+            .timeout(const Duration(seconds: 30));
 
         if (response.statusCode == 200) {
           final bodyText = utf8.decode(response.bodyBytes).trimLeft();
