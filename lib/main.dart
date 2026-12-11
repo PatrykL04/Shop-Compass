@@ -767,29 +767,28 @@ class _CompassScreenState extends State<CompassScreen> {
       _errorDetail = null;
     });
 
-    final query =
-        '[out:json][timeout:15];(node["shop"="alcohol"](around:1500,$_userLat,$_userLon);node["shop"="convenience"](around:1500,$_userLat,$_userLon);node["amenity"="fast_food"](around:1500,$_userLat,$_userLon););out body;';
+    final lat = _userLat!.toStringAsFixed(6);
+    final lon = _userLon!.toStringAsFixed(6);
 
-    final endpoints = [
-      'https://overpass-api.de/api/interpreter',
-      'https://overpass.private.coffee/api/interpreter',
+    final query =
+        '[out:json][timeout:15];(node["shop"="alcohol"](around:1500,$lat,$lon);node["shop"="convenience"](around:1500,$lat,$lon);node["amenity"="fast_food"](around:1500,$lat,$lon););out body;';
+
+    final hosts = [
+      'overpass-api.de',
+      'lz4.overpass-api.de',
+      'z.overpass-api.de',
     ];
 
     String? lastError;
 
-    for (final endpoint in endpoints) {
+    for (final host in hosts) {
       try {
-        final url = Uri.parse(
-          '$endpoint?data=${Uri.encodeComponent(query)}',
-        );
+        final url = Uri.https(host, '/api/interpreter', {'data': query});
 
         final response = await http
             .get(
               url,
-              headers: {
-                'User-Agent': 'AlkoKompas/1.0 (Android)',
-                'Accept': 'application/json',
-              },
+              headers: {'User-Agent': 'AlkoKompas/1.0 (Android)'},
             )
             .timeout(const Duration(seconds: 20));
 
@@ -797,7 +796,11 @@ class _CompassScreenState extends State<CompassScreen> {
           final bodyText = utf8.decode(response.bodyBytes).trimLeft();
 
           if (bodyText.startsWith('<')) {
-            lastError = 'Serwer zwrócił XML zamiast JSON';
+            final preview = bodyText.substring(
+              0,
+              math.min(140, bodyText.length),
+            );
+            lastError = '$host zwrócił XML/HTML: $preview';
             continue;
           }
 
@@ -851,10 +854,10 @@ class _CompassScreenState extends State<CompassScreen> {
           });
           return;
         } else {
-          lastError = 'HTTP ${response.statusCode}';
+          lastError = '$host -> HTTP ${response.statusCode}';
         }
       } catch (e) {
-        lastError = '$e';
+        lastError = '$host -> $e';
       }
     }
 
